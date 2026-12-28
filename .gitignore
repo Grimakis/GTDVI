@@ -1,0 +1,31 @@
+# Generated files and local Python environments
+/dist/
+/target/
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+*.log
+
+# Local emulator inputs, disk images and captures
+/roms/
+/frames/
+*.img
+*.dsk
+*.bin
+*.zip
+*.[Rr][Oo][Mm]
+*.[Bb][Xx]
+*.br
+*.BR
+*.DAT
+*.sav
+*.ram
+*.DO
+!examples/DIAL.DO
+
+# Local settings
+.env
+.env.*
+.vscode/
+.idea/

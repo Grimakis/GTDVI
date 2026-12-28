@@ -1,0 +1,414 @@
+; Y_PHASE: 1 receive header, 2 first data, 3 data, 4 send header,
+; 5 send terminator, 6 send data, 7 re-open measured disk file.
+Y_SELECT:
+    LXI D,64472
+    CALL W_ALLOC
+    SPHL
+; Shared with Kermit and ZMODEM. The queue lives immediately below XSP, so its
+; address is independent of the protocol's packet size.
+BATCH_SELECT:
+    CALL W_SENDING
+    JZ BATCH_LIST
+    LXI H,BATCH_DEST
+    RST X_PRINT
+BATCH_PICK:
+    CALL B_KEY
+    JNC BATCH_TYPED
+    CPI 255
+    JZ B_BACK_NAME
+    CPI 248
+    JZ BATCH_RAM
+    CPI 249
+    JZ BATCH_ZERO
+    CPI 250
+    JZ BATCH_ONE
+    JMP BATCH_PICK
+BATCH_TYPED:
+    CPI 48
+    JZ BATCH_ZERO
+    CPI 49
+    JZ BATCH_ONE
+    ANI 0xdf
+    CPI 82
+    JNZ BATCH_PICK
+BATCH_RAM:
+    XRA A
+    JMP BATCH_START
+BATCH_ZERO:
+    MVI A,2
+    JMP BATCH_START
+BATCH_ONE:
+    MVI A,3
+BATCH_START:
+    STA XDEVICE
+    CALL B_COMMIT
+    MVI A,1
+    STA BATCH_ACTIVE
+    STA W_EXACT
+    STA XCRC
+    CALL Z_PROTOCOL
+    JZ Z_START
+    CALL X_WAITING
+    LDA W_PROTO
+    CPI 75
+    JZ K_RECEIVE
+Y_NEXT_HEADER:
+    XRA A
+    STA XBLOCK
+    STA XSEEN
+    STA XREJECT
+    STA XTYPE
+    INR A
+    STA Y_PHASE
+    CALL X_RESET_TRIES
+    JMP X_REQUEST
+BATCH_DEST:
+    .hex 0d 0a
+    .lcd "Batch to F1 RAM  F2 0:  F3 1:"
+    .hex 00
+Y_READY:
+    MVI A,2
+    STA Y_PHASE
+    MVI A,1
+    STA XBLOCK
+    STA XSEEN
+    CALL X_RESET_TRIES
+Y_ACK_C:
+    MVI A,6
+    RST SEND
+    JMP X_REQUEST
+Y_EOT:
+    LDA Y_PHASE
+    CPI 1
+    JZ Y_ACK_C
+    CALL Y_REMAIN
+    JNZ X_BAD_BLOCK
+    JMP W_TAIL
+Y_PARSE:
+    LHLD W_LIMIT
+    MOV A,M
+    ORA A
+    JZ Y_FINISH
+; All three protocols supply a NUL-terminated filename in W_LIMIT.
+; Only YMODEM has a decimal size field after that terminator.
+BATCH_CLEAR:
+    XRA A
+    STA XTYPE
+    STA XREJECT
+    CALL W_CLEAR_NAME
+    LHLD W_LIMIT
+    LXI D,XNAME
+BATCH_CHAR:
+    MOV A,M
+    INX H
+    CPI 46
+    JZ BATCH_EXT
+    INR B
+    MOV C,A
+    MOV A,B
+    CPI 7
+    JNC X_INVALID
+    MOV A,C
+    CALL W_ALNUM
+    JNC X_INVALID
+    STAX D
+    INX D
+    JMP BATCH_CHAR
+BATCH_EXT:
+    MOV A,B
+    ORA A
+    JZ X_INVALID
+    MOV A,M
+    INX H
+    ANI 0xdf
+    CPI 84
+    JZ BATCH_TXT
+    CALL W_EXTENSION
+    JC X_INVALID
+    MOV A,M
+    ANI 0xdf
+    CMP C
+    JNZ X_INVALID
+    JMP BATCH_SUFFIX
+BATCH_TXT:
+    MOV A,M
+    ANI 0xdf
+    CPI 88
+    JNZ X_INVALID
+    INX H
+    MOV A,M
+    ANI 0xdf
+    CPI 84
+    JNZ X_INVALID
+BATCH_SUFFIX:
+    INX H
+    MOV A,M
+    ORA A
+    JNZ X_INVALID
+    INX H
+    CALL Y_PROTOCOL
+    JNZ W_OPEN
+    CALL Y_CLEAR
+    MVI B,0
+Y_DECIMAL:
+    MOV A,M
+    ORA A
+    JZ Y_LENGTH
+    CPI 32
+    JZ Y_LENGTH
+    SUI 48
+    CPI 10
+    JNC X_INVALID
+    INR B
+    MOV C,A
+    MOV A,B
+    CPI 9
+    JNC X_INVALID
+    PUSH B
+    PUSH H
+    LHLD Y_LEFT
+    XCHG
+    LDA Y_HIGH
+    MOV B,A
+    LXI H,0
+    MOV L,C
+    XRA A
+    MVI C,10
+Y_MULT:
+    DAD D
+    ADC B
+    JC X_INVALID
+    DCR C
+    JNZ Y_MULT
+    SHLD Y_LEFT
+    STA Y_HIGH
+    POP H
+    POP B
+    INX H
+    JMP Y_DECIMAL
+Y_LENGTH:
+    MOV A,B
+    ORA A
+    JZ X_INVALID
+    JMP W_OPEN
+Y_FINISH:
+    MVI A,6
+    RST SEND
+    JMP X_SUCCESS
+Y_CLEAR:
+    XRA A
+    STA Y_LEFT
+    STA Y_MID
+    STA Y_HIGH
+    RET
+Y_REMAIN:
+    LHLD Y_LEFT
+    LDA Y_HIGH
+    ORA H
+    ORA L
+    RET
+
+; Serialize each local selection above the packet. No remote path or
+; drive prefix is emitted in the block-zero name.
+BATCH_LIST:
+    CALL BATCH_REWIND
+    CALL B_AUTOMATIC
+    JNZ B_PATH
+BATCH_PROMPT:
+    CALL P_ROW6
+    LXI H,BATCH_NAMES
+    RST X_PRINT
+    JMP X_BASENAME
+BATCH_NAMES:
+    .msg "Files (comma): "
+    .hex 00
+BATCH_REWIND:
+    LHLD XSP
+    LXI D,65496
+    DAD D
+    SHLD BATCH_ENTRY
+    RET
+BATCH_COMMA:
+    MOV A,B
+    ORA A
+    JZ X_BAD_NAME
+BATCH_ADD_MORE:
+    CALL W_SENDING
+    JNZ X_BAD_NAME
+    CALL Z_PROTOCOL
+    JZ BATCH_MORE
+    CPI 75
+    JZ BATCH_MORE
+    CPI 89
+    JNZ X_BAD_NAME
+BATCH_MORE:
+    CALL BATCH_SAVE
+    LDA BATCH_COUNT
+    CPI 4
+    JNC X_BAD_NAME
+    XRA A
+    STA XTYPE
+    STA XDEVICE
+    JMP BATCH_PROMPT
+BATCH_SAVE:
+    LHLD BATCH_ENTRY
+    XCHG
+    CALL B_COPY_OUT
+    LDA XTYPE
+    STAX D
+    INX D
+    LDA XDEVICE
+    STAX D
+    INX D
+    XCHG
+    SHLD BATCH_ENTRY
+    LDA BATCH_COUNT
+    INR A
+    STA BATCH_COUNT
+    RET
+BATCH_ADD_LAST:
+    CALL BATCH_SAVE
+    CALL BATCH_REWIND
+    MVI A,1
+    STA BATCH_ACTIVE
+    STA XCRC
+    CALL X_WAITING
+    LDA W_PROTO
+    CPI 75
+    JZ K_SEND
+BATCH_NEXT_FILE:
+    LDA BATCH_COUNT
+    ORA A
+    JZ Y_EMPTY
+    DCR A
+    STA BATCH_COUNT
+    LHLD BATCH_ENTRY
+    CALL B_COPY_IN
+    MOV A,M
+    STA XTYPE
+    INX H
+    MOV A,M
+    STA XDEVICE
+    INX H
+    SHLD BATCH_ENTRY
+    XRA A
+    STA Y_PHASE
+    JMP W_OPEN
+Y_MEASURE:
+    LDA Y_PHASE
+    CPI 7
+    JZ Y_HEADER
+    CALL Y_CLEAR
+Y_SPAN:
+    LHLD XPTR
+    MOV B,H
+    MOV C,L
+    LHLD XEND
+    DSUB
+    XCHG
+    LHLD Y_LEFT
+    DAD D
+    SHLD Y_LEFT
+    JNC Y_MORE
+    LDA Y_HIGH
+    INR A
+    STA Y_HIGH
+Y_MORE:
+    CALL W_DEVICE
+    JC Y_HEADER
+    CALL D_AT_END
+    JZ Y_REOPEN
+    CALL D_LOAD
+    JMP Y_SPAN
+Y_REOPEN:
+    MVI A,7
+    STA Y_PHASE
+    JMP D_OPEN
+Y_CLEAR_HEADER:
+    LHLD W_LIMIT
+    CALL ZERO_128
+    SHLD Y_TEMP
+    LHLD W_LIMIT
+    RET
+Y_EMPTY:
+    LDA W_PROTO
+    CPI 75
+    JZ K_BREAK
+    CALL Y_CLEAR_HEADER
+    MVI A,5
+    JMP Y_SEND_HEADER
+Y_HEADER:
+    CALL Y_CLEAR_HEADER
+    CALL W_FORMAT
+    SHLD Y_TOP
+    LXI H,Y_POWERS
+Y_POWER:
+    MOV C,M
+    INX H
+    MOV B,M
+    INX H
+    MOV D,M
+    INX H
+    PUSH H
+    MVI E,48
+Y_SUBTRACT:
+    LHLD Y_LEFT
+    DSUB                    ; subtract the 24-bit power in D:BC
+    LDA Y_HIGH
+    SBB D
+    JC Y_OUTPUT
+    STA Y_HIGH
+    SHLD Y_LEFT
+    INR E
+    JMP Y_SUBTRACT
+Y_OUTPUT:
+    ; Only 10^0 is odd. Always emit that digit, even for an empty file.
+    MOV A,C
+    RRC
+    JC Y_PUT
+    MOV A,E
+    CPI 48
+    JNZ Y_PUT
+    LHLD Y_TOP
+    DCX H
+    MOV A,M
+    ORA A
+    JZ Y_SKIP
+Y_PUT:
+    LHLD Y_TOP
+    MOV M,E
+    INX H
+    SHLD Y_TOP
+Y_SKIP:
+    POP H
+    MOV A,C
+    RRC
+    JNC Y_POWER
+    MVI A,4
+Y_SEND_HEADER:
+    STA Y_PHASE
+    CALL X_HANDSHAKE
+    XRA A
+    STA XBLOCK
+    INR A
+    STA W_SIZE
+    LHLD Y_TEMP
+    JMP W_CACHE
+Y_POWERS:
+    .hex 80 96 98 40 42 0f a0 86 01 10 27 00 e8 03 00 64 00 00 0a 00 00 01 00 00
+Y_WAIT_DATA:
+    MVI A,6
+    STA Y_PHASE
+    CALL X_HANDSHAKE
+    MVI A,1
+    STA XBLOCK
+    JMP X_NEW_BLOCK
+Y_SENT_EOT:
+    CALL Y_PROTOCOL
+    JZ BATCH_NEXT_FILE
+    JMP X_SUCCESS
+
+Y_PROTOCOL:
+    LDA W_PROTO
+    CPI 89
+    RET

@@ -1,0 +1,16 @@
+GTDVI 0.2.0
+Copyright (c) 2026 George Rimakis. All rights reserved.
+
+George Rimakis grants you permission to download, install and run GTDVI
+free of charge. You may make the copies needed to install and run it,
+including building the unmodified source for your own use.
+
+This license grants no permission to modify, redistribute, publish or
+sublicense the software, in source or binary form. For those permissions,
+obtain prior written consent from George Rimakis.
+
+This license does not limit rights you have under applicable law or
+rights validly granted to you under an earlier license.
+
+The software is provided as is, without warranty of any kind, to the
+extent permitted by applicable law.
